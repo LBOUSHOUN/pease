@@ -9,14 +9,15 @@ use argon2::{
     Argon2,
 };
 use db::Database;
-use ocr::{BookOcrResult, OcrFailure, OcrRuntime, OcrStatus};
+use ocr::{BookOcrResult, OcrDiagnostic, OcrFailure, OcrRuntime, OcrStatus};
 use rand_core::OsRng;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf, sync::Mutex};
 use tauri::{Manager, State};
-const DESKTOP_TOKEN_SERVICE: &str = "com.pc.doublelibrary";
+const DESKTOP_TOKEN_SERVICE_RELEASE: &str = "com.pc.doublelibrary";
+const DESKTOP_TOKEN_SERVICE_DEBUG: &str = "com.pc.doublelibrary.development";
 const LEGACY_DESKTOP_TOKEN_SERVICES: [&str; 2] = ["com.pc.maktaba-pos", "com.maktaba.pos"];
 const DESKTOP_TOKEN_ACCOUNT: &str = "desktop-session";
 
@@ -26,6 +27,8 @@ struct AppRuntimeStatus {
     is_native: bool,
     is_packaged: bool,
     ocr_available: bool,
+    app_version: &'static str,
+    build_profile: &'static str,
 }
 
 fn is_packaged_build() -> bool {
@@ -38,24 +41,35 @@ fn get_ocr_status(ocr: State<OcrRuntime>) -> OcrStatus {
 }
 
 #[tauri::command]
-fn get_app_runtime_status(ocr: State<OcrRuntime>) -> AppRuntimeStatus {
-    AppRuntimeStatus {
-        is_native: true,
-        is_packaged: is_packaged_build(),
-        ocr_available: ocr.is_available(),
-    }
+fn diagnose_ocr_runtime(ocr: State<OcrRuntime>) -> OcrDiagnostic {
+    ocr.diagnose()
 }
 
 #[tauri::command]
+fn get_app_runtime_status(ocr: State<OcrRuntime>) -> AppRuntimeStatus {
+    AppRuntimeStatus {
+        is_native: true,
+        is_packaged: is_packaged_build() && ocr.is_packaged(),
+        ocr_available: ocr.is_available(),
+        app_version: env!("CARGO_PKG_VERSION"),
+        build_profile: if cfg!(debug_assertions) {
+            "debug"
+        } else {
+            "release"
+        },
+    }
+}
+
+#[tauri::command(rename_all = "camelCase")]
 async fn extract_book_metadata_from_image(
     image_bytes: Vec<u8>,
     mime_type: String,
-    title_region: Option<bool>,
+    title_region: bool,
     ocr: State<'_, OcrRuntime>,
 ) -> Result<BookOcrResult, OcrFailure> {
     let runtime = ocr.inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        runtime.extract(&image_bytes, &mime_type, title_region.unwrap_or(false))
+        runtime.extract(&image_bytes, &mime_type, title_region)
     })
     .await
     .map_err(|_| OcrFailure::new("OCR_PROCESS_FAILED"))?
@@ -71,8 +85,24 @@ fn validate_desktop_session_token(token: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn desktop_token_service() -> &'static str {
+    if cfg!(debug_assertions) {
+        DESKTOP_TOKEN_SERVICE_DEBUG
+    } else {
+        DESKTOP_TOKEN_SERVICE_RELEASE
+    }
+}
+
+fn legacy_desktop_token_services() -> &'static [&'static str] {
+    if cfg!(debug_assertions) {
+        &[]
+    } else {
+        &LEGACY_DESKTOP_TOKEN_SERVICES
+    }
+}
+
 fn desktop_token_entry() -> Result<keyring::Entry, String> {
-    keyring::Entry::new(DESKTOP_TOKEN_SERVICE, DESKTOP_TOKEN_ACCOUNT)
+    keyring::Entry::new(desktop_token_service(), DESKTOP_TOKEN_ACCOUNT)
         .map_err(|_| "credential_manager_unavailable: Stockage sécurisé indisponible.".to_string())
 }
 #[tauri::command]
@@ -95,7 +125,7 @@ fn load_desktop_session_token() -> Result<Option<String>, String> {
     match desktop_token_entry()?.get_password() {
         Ok(token) => Ok(Some(token)),
         Err(keyring::Error::NoEntry) => {
-            for service in LEGACY_DESKTOP_TOKEN_SERVICES {
+            for service in legacy_desktop_token_services() {
                 let legacy = keyring::Entry::new(service, DESKTOP_TOKEN_ACCOUNT)
                     .map_err(|_| "Stockage sécurisé indisponible.".to_string())?;
                 if let Ok(token) = legacy.get_password() {
@@ -127,7 +157,7 @@ fn delete_desktop_session_token() -> Result<(), String> {
             )
         }
     }
-    for service in LEGACY_DESKTOP_TOKEN_SERVICES {
+    for service in legacy_desktop_token_services() {
         if let Ok(entry) = keyring::Entry::new(service, DESKTOP_TOKEN_ACCOUNT) {
             let _ = entry.delete_credential();
         }
@@ -1563,6 +1593,7 @@ pub fn run() {
             load_desktop_session_token,
             delete_desktop_session_token,
             get_ocr_status,
+            diagnose_ocr_runtime,
             get_app_runtime_status,
             extract_book_metadata_from_image,
             save_offline_auth_snapshot,
@@ -1687,14 +1718,39 @@ mod tests {
     }
     #[test]
     fn desktop_keyring_identifiers_are_stable() {
-        assert_eq!(DESKTOP_TOKEN_SERVICE, "com.pc.doublelibrary");
+        assert_eq!(DESKTOP_TOKEN_SERVICE_RELEASE, "com.pc.doublelibrary");
+        assert_eq!(
+            DESKTOP_TOKEN_SERVICE_DEBUG,
+            "com.pc.doublelibrary.development"
+        );
+        assert_eq!(
+            desktop_token_service(),
+            if cfg!(debug_assertions) {
+                DESKTOP_TOKEN_SERVICE_DEBUG
+            } else {
+                DESKTOP_TOKEN_SERVICE_RELEASE
+            }
+        );
         assert_eq!(DESKTOP_TOKEN_ACCOUNT, "desktop-session");
+    }
+
+    #[test]
+    fn debug_credentials_never_migrate_or_delete_release_credentials() {
+        if cfg!(debug_assertions) {
+            assert!(legacy_desktop_token_services().is_empty());
+            assert_ne!(desktop_token_service(), DESKTOP_TOKEN_SERVICE_RELEASE);
+        } else {
+            assert_eq!(
+                legacy_desktop_token_services(),
+                &LEGACY_DESKTOP_TOKEN_SERVICES
+            );
+        }
     }
     #[test]
     #[ignore = "writes a disposable credential to the real OS credential manager"]
     fn real_keyring_roundtrip_without_exposing_credential() {
         let account = "desktop-session-rust-manual-test";
-        let entry = keyring::Entry::new(DESKTOP_TOKEN_SERVICE, account).unwrap();
+        let entry = keyring::Entry::new(desktop_token_service(), account).unwrap();
         let secret = format!("manual-test-{}", "x".repeat(32));
         entry.set_password(&secret).unwrap();
         assert_eq!(entry.get_password().unwrap(), secret);

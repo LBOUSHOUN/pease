@@ -3,6 +3,7 @@ import {
   findIsbnInText,
   isValidIsbn10,
   isValidIsbn13,
+  mergeSelectedRegionResult,
   normalizeIsbn,
   ocrSuggestions,
   validateBookImage,
@@ -35,5 +36,42 @@ describe("assistant livre", () => {
   it("conserve un repli manuel lorsque l’OCR ne retourne rien", () => {
     expect(ocrSuggestions(" \n ").title).toBe("");
     expect(findIsbnInText("aucun code lisible")).toBeNull();
+  });
+  it("priorise le titre recadré sans perdre l’auteur et l’ISBN de la couverture", () => {
+    const base = {
+      title: null,
+      author: null,
+      isbn10: null,
+      isbn13: null,
+      titleConfidence: null,
+      authorConfidence: null,
+      alternatives: [],
+      detectedLanguages: [],
+      warnings: [],
+    };
+    const merged = mergeSelectedRegionResult(
+      {
+        ...base,
+        title: "Texte général",
+        author: "Auteur confirmé",
+        isbn13: "9780306406157",
+        detectedLanguages: ["fra"],
+      },
+      {
+        ...base,
+        title: "مرشدي في اللغة العربية 2 حكاياتي المصورة",
+        titleConfidence: 84,
+        alternatives: [
+          { text: "مرشدي", confidence: 72 },
+          { text: "مرشدي", confidence: 70 },
+        ],
+        detectedLanguages: ["ara"],
+      },
+    );
+    expect(merged.title).toBe("مرشدي في اللغة العربية 2 حكاياتي المصورة");
+    expect(merged.author).toBe("Auteur confirmé");
+    expect(merged.isbn13).toBe("9780306406157");
+    expect(merged.alternatives).toHaveLength(1);
+    expect(merged.detectedLanguages).toEqual(["ara", "fra"]);
   });
 });

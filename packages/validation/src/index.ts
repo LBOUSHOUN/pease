@@ -1,7 +1,6 @@
 import { z } from "zod";
-const requiredPassword = z.string().refine((value) => value.trim().length > 0, {
-  message: "Le mot de passe est requis.",
-});
+// Passwords are opaque values: never trim or otherwise transform them.
+const requiredPassword = z.string().min(1, "Le mot de passe est requis.").max(200);
 export const ownerSchema = z.object({
   shopName: z.string().trim().min(1),
   fullName: z.string().trim().min(2),
@@ -27,12 +26,7 @@ export const loginSchema = z.object({
 });
 export const changePasswordSchema = z.object({
   currentPassword: z.string().min(1),
-  newPassword: z
-    .string()
-    .min(8, "Le nouveau mot de passe doit contenir au moins 8 caractères.")
-    .max(200)
-    .regex(/[A-Za-zÀ-ÿ]/, "Le mot de passe doit contenir une lettre.")
-    .regex(/[0-9]/, "Le mot de passe doit contenir un chiffre."),
+  newPassword: requiredPassword,
   confirmation: z.string().min(1),
 }).superRefine((value, ctx) => {
   if (value.newPassword !== value.confirmation)
@@ -638,9 +632,35 @@ export const topProductsFiltersSchema = z
 
 export const settingsUpdateSchema = z.object({
   shopName: z.string().trim().min(1).max(120),
+  businessSubtitle: z.string().trim().max(120).nullable().default(null),
   phone: z.string().trim().max(40).nullable(),
+  email: z.string().trim().email().max(200).nullable().default(null),
+  website: z.string().trim().url().max(300).nullable().default(null),
   address: z.string().trim().max(300).nullable(),
+  ice: z.string().trim().max(40).nullable().default(null),
+  taxId: z.string().trim().max(40).nullable().default(null),
+  rc: z.string().trim().max(40).nullable().default(null),
   receiptFooter: z.string().trim().max(300).nullable(),
+  printLogoDataUrl: z.string().max(700_000).regex(/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/).nullable().default(null),
+  a4ShowLogo: z.boolean().default(true),
+  a4ShowAddress: z.boolean().default(true),
+  a4ShowPhone: z.boolean().default(true),
+  a4ShowEmail: z.boolean().default(true),
+  a4ShowLegalIds: z.boolean().default(true),
+  a4ShowThankYou: z.boolean().default(true),
+  a4ThankYouText: z.string().trim().max(180).nullable().default("Double Library vous remercie pour votre confiance."),
+  a4FooterText: z.string().trim().max(240).nullable().default(null),
+  a4SignatureClient: z.boolean().default(false),
+  a4SignatureStamp: z.boolean().default(false),
+  thermalShowLogo: z.boolean().default(true),
+  thermalShowShopName: z.boolean().default(true),
+  thermalShowAddress: z.boolean().default(true),
+  thermalShowPhone: z.boolean().default(true),
+  thermalShowIce: z.boolean().default(false),
+  thermalShowSaleNumber: z.boolean().default(true),
+  thermalShowCashier: z.boolean().default(true),
+  thermalShowCustomer: z.boolean().default(true),
+  thermalFooterText: z.string().trim().max(180).nullable().default("Merci pour votre confiance."),
   currency: z.literal("MAD"),
   timezone: z.string().trim().min(1).max(80),
   barcodePrefix: z

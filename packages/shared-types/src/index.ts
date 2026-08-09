@@ -347,6 +347,14 @@ export interface SaleDetail extends SaleListRow {
   shopPhone: string | null;
   shopAddress: string | null;
   receiptFooter: string | null;
+  printSettings: Pick<AppSettings,
+    | "businessSubtitle" | "email" | "website" | "ice" | "taxId" | "rc"
+    | "printLogoDataUrl" | "a4ShowLogo" | "a4ShowAddress" | "a4ShowPhone"
+    | "a4ShowEmail" | "a4ShowLegalIds" | "a4ShowThankYou" | "a4ThankYouText"
+    | "a4FooterText" | "a4SignatureClient" | "a4SignatureStamp"
+    | "thermalShowLogo" | "thermalShowShopName" | "thermalShowAddress"
+    | "thermalShowPhone" | "thermalShowIce" | "thermalShowSaleNumber"
+    | "thermalShowCashier" | "thermalShowCustomer" | "thermalFooterText">;
 }
 export interface Supplier {
   id: number;
@@ -506,9 +514,35 @@ export interface AuditListResponse extends Pagination {
 }
 export interface AppSettings {
   shopName: string;
+  businessSubtitle: string | null;
   phone: string | null;
+  email: string | null;
+  website: string | null;
   address: string | null;
+  ice: string | null;
+  taxId: string | null;
+  rc: string | null;
   receiptFooter: string | null;
+  printLogoDataUrl: string | null;
+  a4ShowLogo: boolean;
+  a4ShowAddress: boolean;
+  a4ShowPhone: boolean;
+  a4ShowEmail: boolean;
+  a4ShowLegalIds: boolean;
+  a4ShowThankYou: boolean;
+  a4ThankYouText: string | null;
+  a4FooterText: string | null;
+  a4SignatureClient: boolean;
+  a4SignatureStamp: boolean;
+  thermalShowLogo: boolean;
+  thermalShowShopName: boolean;
+  thermalShowAddress: boolean;
+  thermalShowPhone: boolean;
+  thermalShowIce: boolean;
+  thermalShowSaleNumber: boolean;
+  thermalShowCashier: boolean;
+  thermalShowCustomer: boolean;
+  thermalFooterText: string | null;
   currency: "MAD";
   timezone: string;
   barcodePrefix: string;
@@ -521,6 +555,11 @@ export interface AppSettings {
   backupRetention: number;
   sessionTimeoutMinutes: number;
 }
+export type PrintSettings = Pick<AppSettings,
+  | "shopName" | "businessSubtitle" | "phone" | "email" | "website" | "address"
+  | "ice" | "taxId" | "rc" | "printLogoDataUrl" | "a4ShowLogo" | "a4ShowAddress"
+  | "a4ShowPhone" | "a4ShowEmail" | "a4ShowLegalIds" | "a4ShowThankYou"
+  | "a4ThankYouText" | "a4FooterText" | "a4SignatureClient" | "a4SignatureStamp">;
 export interface ReportResponse {
   kind: string;
   range: { start: string; end: string };

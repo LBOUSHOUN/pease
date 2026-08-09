@@ -5,6 +5,8 @@ export type AppRuntimeStatus = {
   isNative: boolean;
   isPackaged: boolean;
   ocrAvailable: boolean;
+  appVersion?: string;
+  buildProfile?: "debug" | "release";
 };
 
 type CapabilityContext = {

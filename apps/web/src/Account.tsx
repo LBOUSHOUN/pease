@@ -157,18 +157,17 @@ export default function AccountPage({ user }: { user: SafeUser }) {
               <dt>État</dt><dd>{profile.isActive ? "Actif" : "Inactif"}</dd>
               <dt>Création</dt><dd>{formatDate(profile.createdAt)}</dd>
               <dt>Dernière connexion</dt><dd>{formatDate(profile.lastLoginAt)}</dd>
-              <dt>Permissions</dt><dd>{profile.permissions.join(", ") || "—"}</dd>
+              <dt>Permissions</dt><dd className="permission-list">{profile.permissions.length ? profile.permissions.map((permission) => <span key={permission}>{permission}</span>) : "—"}</dd>
             </dl>
           </div>
           <button disabled={profileBusy}>{profileBusy ? "Enregistrement…" : "Enregistrer le profil"}</button>
         </form>
-        <form className="section-card grid-form" onSubmit={changePassword}>
+        <form className="section-card grid-form account-security-form" onSubmit={changePassword}>
           <h2>Sécurité</h2>
           <label>Mot de passe actuel<input name="currentPassword" type="password" required autoComplete="current-password" /></label>
-          <label>Nouveau mot de passe<input name="newPassword" type="password" required minLength={8} autoComplete="new-password" /></label>
-          <label>Confirmation<input name="confirmation" type="password" required minLength={8} autoComplete="new-password" /></label>
-          <small>Au moins 8 caractères, avec une lettre et un chiffre.</small>
-          <button disabled={passwordBusy}>{passwordBusy ? "Modification…" : "Modifier le mot de passe"}</button>
+          <label>Nouveau mot de passe<input name="newPassword" type="password" required autoComplete="new-password" /></label>
+          <label>Confirmation<input name="confirmation" type="password" required autoComplete="new-password" /></label>
+          <div className="form-actions"><button disabled={passwordBusy}>{passwordBusy ? "Modification…" : "Modifier le mot de passe"}</button></div>
         </form>
       </div>
       <p className="muted">Session active : {user.fullName}</p>

@@ -99,6 +99,13 @@
       "when": 1784990000000,
       "tag": "0013_book_metadata",
       "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1786260000000,
+      "tag": "0014_print_branding",
+      "breakpoints": true
     }
   ]
 }

@@ -345,7 +345,7 @@ export function PasswordReset() {
             sera obligatoire à la prochaine connexion.
           </p>
           <label>Nouveau mot de passe<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} required /></label>
-          <button onClick={reset} disabled={!password.trim()}>Confirmer la réinitialisation</button>
+          <button onClick={reset} disabled={password.length === 0}>Confirmer la réinitialisation</button>
         </>
       )}
     </main>
@@ -657,6 +657,25 @@ export function ReportPage({ kind, user }: { kind: string; user: SafeUser }) {
   );
 }
 
+async function readPrintLogo(file: File): Promise<string> {
+  if (!["image/png", "image/jpeg", "image/webp"].includes(file.type)) throw new Error("Utilisez une image PNG, JPEG ou WEBP.");
+  if (!file.size || file.size > 512 * 1024) throw new Error("Le logo ne doit pas dépasser 512 Ko.");
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("Le logo ne peut pas être lu."));
+    reader.readAsDataURL(file);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const image = new Image();
+    image.onload = () => image.naturalWidth > 0 && image.naturalHeight > 0 && image.naturalWidth <= 2000 && image.naturalHeight <= 2000
+      ? resolve() : reject(new Error("Les dimensions du logo sont invalides ou dépassent 2000 px."));
+    image.onerror = () => reject(new Error("Le fichier image est endommagé."));
+    image.src = dataUrl;
+  });
+  return dataUrl;
+}
+
 export function SettingsPage({ user }: { user: SafeUser }) {
   const [value, setValue] = useState<AppSettings>(),
     [error, setError] = useState(""),
@@ -697,33 +716,66 @@ export function SettingsPage({ user }: { user: SafeUser }) {
       <h1>Paramètres</h1>
       <ErrorBox value={error} />
       {notice && <div className="notice">{notice}</div>}
-      <form onSubmit={submit}>
-        <input
-          value={value.shopName}
-          onChange={(e) => set("shopName", e.target.value)}
-          placeholder="Nom du magasin"
-        />
-        <input
-          value={value.phone ?? ""}
-          onChange={(e) => set("phone", e.target.value || null)}
-          placeholder="Téléphone"
-        />
-        <textarea
-          value={value.address ?? ""}
-          onChange={(e) => set("address", e.target.value || null)}
-          placeholder="Adresse"
-        />
-        <input
+      <form onSubmit={submit} className="settings-form">
+        <section className="section-card settings-section">
+          <div className="section-header"><div><h2>Impression et identité</h2><p>Les champs vides sont automatiquement omis des documents.</p></div></div>
+          <div className="settings-logo-row">
+            {value.printLogoDataUrl ? <img src={value.printLogoDataUrl} alt="Aperçu du logo" /> : <div className="settings-logo-empty">Aucun logo</div>}
+            <div className="inline-actions">
+              <label className="button secondary">Choisir un logo<input type="file" hidden accept="image/png,image/jpeg,image/webp" onChange={async (e) => {
+                const file = e.target.files?.[0]; if (!file) return;
+                try { set("printLogoDataUrl", await readPrintLogo(file)); setError(""); } catch (reason) { setError(errorText(reason)); }
+                e.target.value = "";
+              }} /></label>
+              {value.printLogoDataUrl && <button type="button" className="secondary" onClick={() => set("printLogoDataUrl", null)}>Supprimer</button>}
+            </div>
+          </div>
+          <div className="settings-grid">
+            <label>Nom affiché<input value={value.shopName} onChange={(e) => set("shopName", e.target.value)} /></label>
+            <label>Activité<input value={value.businessSubtitle ?? ""} onChange={(e) => set("businessSubtitle", e.target.value || null)} /></label>
+            <label>Téléphone<input value={value.phone ?? ""} onChange={(e) => set("phone", e.target.value || null)} /></label>
+            <label>E-mail<input type="email" value={value.email ?? ""} onChange={(e) => set("email", e.target.value || null)} /></label>
+            <label>Site web<input type="url" value={value.website ?? ""} onChange={(e) => set("website", e.target.value || null)} /></label>
+            <label>ICE<input value={value.ice ?? ""} onChange={(e) => set("ice", e.target.value || null)} /></label>
+            <label>IF<input value={value.taxId ?? ""} onChange={(e) => set("taxId", e.target.value || null)} /></label>
+            <label>RC<input value={value.rc ?? ""} onChange={(e) => set("rc", e.target.value || null)} /></label>
+            <label className="full">Adresse<textarea value={value.address ?? ""} onChange={(e) => set("address", e.target.value || null)} /></label>
+          </div>
+        </section>
+
+        <section className="section-card settings-section">
+          <h2>Factures A4</h2>
+          <div className="settings-toggles">
+            {([['a4ShowLogo','Afficher le logo'],['a4ShowAddress','Afficher l’adresse'],['a4ShowPhone','Afficher le téléphone'],['a4ShowEmail','Afficher l’e-mail'],['a4ShowLegalIds','Afficher les identifiants légaux'],['a4ShowThankYou','Afficher le message de remerciement'],['a4SignatureClient','Signature client'],['a4SignatureStamp','Signature / cachet']] as const).map(([key, label]) => <label key={key}><input type="checkbox" checked={value[key]} onChange={(e) => set(key, e.target.checked)} />{label}</label>)}
+          </div>
+          <div className="settings-grid">
+            <label className="full">Message de remerciement<input maxLength={180} value={value.a4ThankYouText ?? ""} onChange={(e) => set("a4ThankYouText", e.target.value || null)} /></label>
+            <label className="full">Pied de page<input maxLength={240} value={value.a4FooterText ?? ""} onChange={(e) => set("a4FooterText", e.target.value || null)} /></label>
+          </div>
+        </section>
+
+        <section className="section-card settings-section">
+          <h2>Ticket de caisse</h2>
+          <div className="settings-toggles">
+            {([['thermalShowLogo','Logo'],['thermalShowShopName','Nom du magasin'],['thermalShowAddress','Adresse'],['thermalShowPhone','Téléphone'],['thermalShowIce','ICE'],['thermalShowSaleNumber','Numéro de vente'],['thermalShowCashier','Caissier'],['thermalShowCustomer','Client']] as const).map(([key, label]) => <label key={key}><input type="checkbox" checked={value[key]} onChange={(e) => set(key, e.target.checked)} />{label}</label>)}
+          </div>
+          <label>Message de fin<input maxLength={180} value={value.thermalFooterText ?? ""} onChange={(e) => set("thermalFooterText", e.target.value || null)} /></label>
+        </section>
+
+        <section className="section-card settings-section settings-technical">
+          <h2>Réglages techniques</h2>
+          <div className="settings-grid">
+        <label>Fuseau horaire<input
           value={value.timezone}
           onChange={(e) => set("timezone", e.target.value)}
           placeholder="Fuseau horaire"
-        />
-        <input
+        /></label>
+        <label>Préfixe des codes-barres<input
           value={value.barcodePrefix}
           onChange={(e) => set("barcodePrefix", e.target.value.toUpperCase())}
           placeholder="Préfixe futurs codes"
-        />
-        <select
+        /></label>
+        <label>Largeur du ticket<select
           value={value.receiptWidth}
           onChange={(e) =>
             set("receiptWidth", Number(e.target.value) as 58 | 80)
@@ -731,13 +783,8 @@ export function SettingsPage({ user }: { user: SafeUser }) {
         >
           <option value="58">Reçu 58 mm</option>
           <option value="80">Reçu 80 mm</option>
-        </select>
-        <textarea
-          value={value.receiptFooter ?? ""}
-          onChange={(e) => set("receiptFooter", e.target.value || null)}
-          placeholder="Pied du reçu"
-        />
-        <select
+        </select></label>
+        <label>Taille des étiquettes<select
           value={value.labelSize}
           onChange={(e) =>
             set("labelSize", e.target.value as AppSettings["labelSize"])
@@ -746,7 +793,8 @@ export function SettingsPage({ user }: { user: SafeUser }) {
           <option value="40x30">40 × 30 mm</option>
           <option value="50x30">50 × 30 mm</option>
           <option value="A4">A4</option>
-        </select>
+        </select></label>
+        <div className="settings-options full">
         <label>
           <input
             type="checkbox"
@@ -771,7 +819,10 @@ export function SettingsPage({ user }: { user: SafeUser }) {
           />{" "}
           Prix sur étiquette
         </label>
-        <button disabled={!has(user, "settings.manage")}>Enregistrer</button>
+        </div>
+          </div>
+        </section>
+        <div className="form-actions settings-actions"><button disabled={!has(user, "settings.manage")}>Enregistrer les paramètres</button></div>
       </form>
     </main>
   );

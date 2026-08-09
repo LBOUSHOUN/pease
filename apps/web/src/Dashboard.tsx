@@ -246,7 +246,7 @@ export default function Dashboard({ user }: { user: SafeUser }) {
               <h2>Ventes récentes</h2>
               <p>Dernières opérations enregistrées.</p>
             </div>
-            <Link to="/sales">Voir toutes les ventes</Link>
+            <Link className="app-link" to="/sales">Voir toutes les ventes</Link>
           </div>
           {data.recentSales.length === 0 ? (
             <div className="empty-state">Aucune vente récente.</div>
@@ -254,7 +254,7 @@ export default function Dashboard({ user }: { user: SafeUser }) {
             <div className="activity-list">
               {data.recentSales.map((sale) => (
                 <div className="activity-row" key={sale.id}>
-                  <Link to={`/sales/${sale.id}`}>{sale.saleNumber}</Link>
+                  <Link className="table-link" to={`/sales/${sale.id}`}>{sale.saleNumber}</Link>
                   <strong>{centsToMad(sale.totalCents)}</strong>
                 </div>
               ))}
