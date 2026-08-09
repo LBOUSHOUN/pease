@@ -18,6 +18,7 @@ const schema = z.object({
   TRUST_PROXY: z.enum(["true", "false"]),
   LOG_LEVEL: z.string().default("info"),
   LOGIN_RATE_LIMIT: z.coerce.number().int().min(1).default(8),
+  POSTGRES_DOCKER_CONTAINER: z.string().optional(),
 });
 export const config = schema.parse({
   ...process.env,

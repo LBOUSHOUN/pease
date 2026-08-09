@@ -253,12 +253,12 @@ export function CategoriesPage({ user }: { user: SafeUser }) {
                   </td>
                   <td>
                     {has(user, "categories.manage") && (
-                      <>
-                        <Link to={`/categories/${x.id}/edit`}>Modifier</Link>{" "}
-                        <button className="link" onClick={() => void toggle(x)}>
+                      <div className="table-actions">
+                        <Link className="action-link" to={`/categories/${x.id}/edit`}>Modifier</Link>
+                        <button className={`link action-link ${x.isActive ? "danger-text" : ""}`} onClick={() => void toggle(x)}>
                           {x.isActive ? "Désactiver" : "Activer"}
                         </button>
-                      </>
+                      </div>
                     )}
                   </td>
                 </tr>

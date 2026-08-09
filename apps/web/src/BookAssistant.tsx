@@ -10,6 +10,7 @@ import CameraScanner from "./CameraScanner";
 import BookCoverCamera from "./BookCoverCamera";
 import BookTitleCrop from "./BookTitleCrop";
 import {
+  mergeSelectedRegionResult,
   normalizeIsbn,
   validateBookImage,
 } from "./book-assistant";
@@ -40,6 +41,7 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
     [ocrResult, setOcrResult] = useState<BookOcrResult>(),
     [ocrStatus, setOcrStatus] = useState<OcrStatus>(),
     [ocrBusy, setOcrBusy] = useState(false),
+    [ocrAttempted, setOcrAttempted] = useState(false),
     [busy, setBusy] = useState(false),
     [confirmed, setConfirmed] = useState(false),
     previewRef = useRef(""),
@@ -53,6 +55,7 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
     setSelectedImage(undefined);
     setCropMode(false);
     setOcrResult(undefined);
+    setOcrAttempted(false);
     setStatus("Saisie manuelle disponible.");
     setError("");
   };
@@ -121,17 +124,22 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
     setSelectedImage(file);
     setCropMode(false);
     setOcrResult(undefined);
+    setOcrAttempted(false);
   };
 
   const analyze = async (image = selectedImage, titleRegion = false) => {
     if (!image || ocrRunning.current) return;
     ocrRunning.current = true;
+    setOcrAttempted(true);
     setOcrBusy(true);
     setError("");
     setStatus("Préparation de l’image…");
     try {
       setStatus("Lecture du texte…");
-      const result = await analyzeBookCover(image, { titleRegion });
+      const detected = await analyzeBookCover(image, { titleRegion });
+      const result = titleRegion && ocrResult
+        ? mergeSelectedRegionResult(ocrResult, detected)
+        : detected;
       setStatus("Recherche du titre…");
       setOcrResult(result);
       if (result.title && !titleEdited.current) setTitle(result.title);
@@ -241,7 +249,7 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
           <p>La photo est analysée uniquement sur cet appareil. Elle ne sera ni envoyée ni enregistrée.</p>
           <div className="actions">
             <button type="button" disabled={!ocrStatus?.available || ocrBusy} aria-busy={ocrBusy} onClick={() => void analyze(selectedImage, false)}>
-              {ocrBusy ? "Lecture du texte…" : ocrResult ? "Réessayer" : "Analyser la couverture"}
+              {ocrBusy ? "Lecture du texte…" : ocrAttempted ? "Réessayer" : "Analyser la couverture"}
             </button>
             <button type="button" className="secondary" disabled={ocrBusy} onClick={() => setCropMode((value) => !value)}>
               {cropMode ? "Masquer le recadrage" : "Encadrer le titre"}
@@ -265,10 +273,11 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
         <section className="section-card ocr-suggestions" aria-labelledby="ocr-results-title">
           <h2 id="ocr-results-title">Suggestions détectées</h2>
           <dl>
-            <dt>Nom détecté</dt><dd dir="auto">{ocrResult.title ?? "—"}{ocrResult.titleConfidence !== null && ` (${Math.round(ocrResult.titleConfidence)} %)`}</dd>
+            <dt>Nom détecté</dt><dd dir="auto">{ocrResult.title ?? "—"}{ocrResult.titleConfidence !== null && ` (${Math.round(ocrResult.titleConfidence)} %)`}{ocrResult.titleConfidence !== null && ocrResult.titleConfidence < 70 && <small> · Résultat incertain</small>}</dd>
             <dt>Auteur détecté</dt><dd>{ocrResult.author ?? "—"}</dd>
             <dt>ISBN détecté</dt><dd>{ocrResult.isbn13 ?? ocrResult.isbn10 ?? "—"}</dd>
           </dl>
+          {ocrResult.warnings.includes("TITLE_CROP_EDGE_CLIPPED") && <p className="notice warning">Agrandissez légèrement la zone autour du titre.</p>}
           {ocrResult.alternatives.length > 0 && <div><h3>Autres noms possibles</h3>{ocrResult.alternatives.map((alternative) => (
             <article className="ocr-candidate" key={`${alternative.language ?? "?"}-${alternative.text}`}>
               <span dir="auto">{alternative.text}</span>
@@ -276,6 +285,62 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
               <button type="button" className="link" onClick={() => { titleEdited.current = true; setTitle(alternative.text); }}>Utiliser ce titre</button>
             </article>
           ))}</div>}
+          {ocrResult.qualityDiagnostic && (
+            <details className="ocr-quality-diagnostic">
+              <summary>Diagnostic OCR local</summary>
+              <dl>
+                <dt>Passes OCR</dt><dd>{ocrResult.qualityDiagnostic.passesExecuted}</dd>
+                <dt>Budget maximal</dt><dd>{ocrResult.qualityDiagnostic.processBudget}</dd>
+                <dt>Repli utilisé</dt><dd>{ocrResult.qualityDiagnostic.fallbackUsed ? "oui" : "non"}</dd>
+                <dt>Variantes d’image</dt><dd>{ocrResult.qualityDiagnostic.preprocessingVariants}</dd>
+                <dt>Mots TSV</dt><dd>{ocrResult.qualityDiagnostic.tsvWords}</dd>
+                <dt>Lignes visuelles</dt><dd>{ocrResult.qualityDiagnostic.visualLines}</dd>
+                <dt>Candidats titre</dt><dd>{ocrResult.qualityDiagnostic.titleCandidates}</dd>
+                <dt>Lignes du titre retenu</dt><dd>{ocrResult.qualityDiagnostic.winningCandidateLineCount}</dd>
+                <dt>PSM retenu</dt><dd>{ocrResult.qualityDiagnostic.selectedPsm ?? "—"}</dd>
+                <dt>Script dominant</dt><dd>{ocrResult.qualityDiagnostic.dominantScript ?? "—"}</dd>
+                <dt>Zone sélectionnée utilisée</dt><dd>{ocrResult.qualityDiagnostic.selectedRegionContributed ? "oui" : "non"}</dd>
+                <dt>Zone demandée</dt><dd>{ocrResult.qualityDiagnostic.selectedRegionRequested ? "oui" : "non"}</dd>
+                <dt>Zone exécutée</dt><dd>{ocrResult.qualityDiagnostic.selectedRegionExecuted ? "oui" : "non"}</dd>
+                <dt>Dimensions reçues</dt><dd>{ocrResult.qualityDiagnostic.selectedRegionWidth}×{ocrResult.qualityDiagnostic.selectedRegionHeight}</dd>
+                <dt>Dimensions OCR</dt><dd>{ocrResult.qualityDiagnostic.selectedRegionUpscaledWidth}×{ocrResult.qualityDiagnostic.selectedRegionUpscaledHeight}</dd>
+                <dt>Mots/lignes de la zone</dt><dd>{ocrResult.qualityDiagnostic.selectedRegionWordCount}/{ocrResult.qualityDiagnostic.selectedRegionLineCount}</dd>
+              </dl>
+              <h3>Lignes visuelles</h3>
+              <div className="table-wrap">
+                <table>
+                  <thead><tr><th>#</th><th>Script</th><th>Groupe</th><th>Confiance</th><th>Position</th><th>Passe</th><th>État</th></tr></thead>
+                  <tbody>{ocrResult.qualityDiagnostic.lines.map((line) => (
+                    <tr key={`${line.index}-${line.languagePass}-${line.psm}`}>
+                      <td>{line.index}</td>
+                      <td>{line.script}</td>
+                      <td>{line.layoutGroup}</td>
+                      <td>{line.confidence} %</td>
+                      <td>{line.relativeTop}/{line.relativeLeft}–{line.relativeRight}, h{line.relativeHeight}</td>
+                      <td>{line.languagePass} · PSM {line.psm} · ×{line.supportingPassCount}</td>
+                      <td>{line.titleLike ? "titre possible" : line.rejectionReason ?? "rejetée"}{line.developerPreview && <small dir="auto"> · {line.developerPreview}</small>}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              </div>
+              {ocrResult.qualityDiagnostic.words.length > 0 && <><h3>Mots OCR (développement)</h3>
+                <div className="table-wrap"><table>
+                  <thead><tr><th>#</th><th>Ligne</th><th>Variante</th><th>Passe</th><th>Confiance</th><th>Position</th><th>État</th></tr></thead>
+                  <tbody>{ocrResult.qualityDiagnostic.words.map((word) => <tr key={`${word.index}-${word.languagePass}-${word.imageVariant}`}>
+                    <td>{word.index}</td><td>{word.lineAssignment}</td><td>{word.imageVariant}</td>
+                    <td>{word.languagePass} · PSM {word.psm}</td><td>{word.confidence} %</td>
+                    <td>{word.relativeTop}/{word.relativeLeft}, {word.relativeWidth}×{word.relativeHeight}</td>
+                    <td>{word.retained ? "retenu" : word.rejectionReason ?? "rejeté"}{word.developerPreview && <small dir="auto"> · {word.developerPreview}</small>}</td>
+                  </tr>)}</tbody>
+                </table></div></>}
+              <h3>Tentatives de candidats</h3>
+              <ul>{ocrResult.qualityDiagnostic.candidateAttempts.map((candidate, index) => (
+                <li key={`${candidate.lineIndices.join("-")}-${index}`}>
+                  lignes [{candidate.lineIndices.join(", ")}] · {candidate.accepted ? "acceptée" : `rejetée (${candidate.rejectionReason ?? "raison inconnue"})`} · score {candidate.finalScore === null ? "—" : Math.round(candidate.finalScore)} · géométrie {candidate.geometryScore === null ? "—" : Math.round(candidate.geometryScore)}
+                </li>
+              ))}</ul>
+            </details>
+          )}
         </section>
       )}
       {duplicates.length > 0 && <section className="section-card"><h2>Produit déjà existant</h2>{duplicates.map((product) => <p key={product.id}><Link to={`/products/${product.id}`}>{product.name}</Link>{user.permissions.includes("stock.adjust") && <> · <Link to={`/stock/receive?productId=${product.id}`}>Ajouter du stock</Link></>}</p>)}</section>}

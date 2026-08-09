@@ -52,6 +52,7 @@ import {
 } from "./offline-pos";
 import type { OfflineCacheStatus, OfflineQueueSummary, OfflineSaleRecord } from "./offline-pos";
 import { isAbortError } from "./request-error";
+import { CommercialDocument } from "./CommercialDocument";
 
 const has = (user: SafeUser, permission: string) =>
   user.permissions.includes(permission);
@@ -407,7 +408,7 @@ export function RegisterSessionDetails() {
       <ErrorBox value={error} />
       {data && (
         <>
-          <div className="title">
+          <div className="title print-preview-controls">
             <h1>Clôture caisse #{data.id}</h1>
             <button onClick={() => window.print()}>Imprimer</button>
           </div>
@@ -818,7 +819,7 @@ export function CustomerDetails({ user }: { user: SafeUser }) {
           <h2>Ventes récentes</h2>
           {sales?.rows.map((x) => (
             <p key={x.id}>
-              <Link to={`/sales/${x.id}`}>{x.saleNumber}</Link> ·{" "}
+              <Link className="table-link" to={`/sales/${x.id}`}>{x.saleNumber}</Link> ·{" "}
               {centsToMad(x.totalCents)}
             </p>
           ))}
@@ -1764,7 +1765,7 @@ export function SalesPage() {
               {data.rows.map((x) => (
                 <tr key={x.id}>
                   <td>
-                    <Link to={`/sales/${x.id}`}>{x.saleNumber}</Link>
+                    <Link className="table-link" to={`/sales/${x.id}`}>{x.saleNumber}</Link>
                   </td>
                   <td>{new Date(x.createdAt).toLocaleString("fr-MA")}</td>
                   <td>{x.customerName || "Comptoir"}</td>
@@ -1813,7 +1814,7 @@ export function SaleDetails() {
       <ErrorBox value={error} />
       {sale && (
         <>
-          <div className="title">
+          <div className="title print-preview-controls">
             <h1>Reçu {sale.saleNumber}</h1>
             <div className="inline-actions">
               <select aria-label="Format du reçu" value={format} onChange={(event) => {
@@ -1827,21 +1828,63 @@ export function SaleDetails() {
               <button onClick={() => window.print()}>Imprimer le reçu</button>
             </div>
           </div>
+          {format === "a4" ? (
+            <CommercialDocument
+              type="FACTURE"
+              number={sale.saleNumber}
+              date={sale.createdAt}
+              company={{ name: sale.shopName, subtitle: sale.printSettings.businessSubtitle,
+                address: sale.printSettings.a4ShowAddress ? sale.shopAddress : null,
+                phone: sale.printSettings.a4ShowPhone ? sale.shopPhone : null,
+                email: sale.printSettings.a4ShowEmail ? sale.printSettings.email : null,
+                website: sale.printSettings.website,
+                ice: sale.printSettings.a4ShowLegalIds ? sale.printSettings.ice : null,
+                taxId: sale.printSettings.a4ShowLegalIds ? sale.printSettings.taxId : null,
+                rc: sale.printSettings.a4ShowLegalIds ? sale.printSettings.rc : null }}
+              logoSrc={sale.printSettings.a4ShowLogo ? sale.printSettings.printLogoDataUrl : null}
+              party={{ label: "Client", name: sale.customerName || "Client comptoir" }}
+              workerName={sale.workerName}
+              lines={sale.items.map((item) => ({
+                id: item.id,
+                reference: item.sku || item.barcode,
+                designation: item.productName,
+                quantity: item.quantity,
+                unitPriceCents: item.unitPriceCents,
+                amountCents: item.lineTotalCents,
+                detail: item.priceAdjustmentType ? item.priceAdjustmentReason || "Prix ajusté" : undefined,
+              }))}
+              totals={[
+                { label: "Sous-total", cents: sale.subtotalCents },
+                ...(sale.discountCents > 0 ? [{ label: "Remise", cents: -sale.discountCents }] : []),
+                ...(sale.markupCents > 0 ? [{ label: "Majoration", cents: sale.markupCents }] : []),
+                { label: "Total", cents: sale.totalCents, emphasis: true },
+                { label: "Montant payé", cents: sale.cashPaidCents },
+                ...(sale.creditAmountCents > 0 ? [{ label: "Reste à payer", cents: sale.creditAmountCents }] : []),
+              ]}
+              finalTotalCents={sale.totalCents}
+              note={sale.notes}
+              footer={sale.printSettings.a4FooterText}
+              thankYouText={sale.printSettings.a4ShowThankYou ? sale.printSettings.a4ThankYouText : null}
+              showCustomerSignature={sale.printSettings.a4SignatureClient}
+              showStampSignature={sale.printSettings.a4SignatureStamp}
+            />
+          ) : (
           <section className="receipt-document">
           <div className="receipt-head">
-            {!logoFailed && <img className="receipt-logo" src="/branding/logo-doubel.png" alt="Double Library" onError={() => setLogoFailed(true)} />}
-            <b>{sale.shopName || "Double Library"}</b>
-            <span>{sale.shopAddress}</span>
-            <span>Téléphone : {sale.shopPhone || "0713010739"}</span>
+            {sale.printSettings.thermalShowLogo && sale.printSettings.printLogoDataUrl && !logoFailed && <img className="receipt-logo" src={sale.printSettings.printLogoDataUrl} alt="" onError={() => setLogoFailed(true)} />}
+            {sale.printSettings.thermalShowShopName && <b>{sale.shopName || "Double Library"}</b>}
+            {sale.printSettings.thermalShowAddress && sale.shopAddress && <span>{sale.shopAddress}</span>}
+            {sale.printSettings.thermalShowPhone && sale.shopPhone && <span>Téléphone : {sale.shopPhone}</span>}
+            {sale.printSettings.thermalShowIce && sale.printSettings.ice && <span>ICE : {sale.printSettings.ice}</span>}
             <strong>TICKET DE CAISSE</strong>
             <span>{new Date(sale.createdAt).toLocaleString("fr-MA")}</span>
-            <span>Caissier : {sale.workerName}</span>
-            <span>Client : {sale.customerName || "Comptoir"}</span>
+            {sale.printSettings.thermalShowCashier && <span>Caissier : {sale.workerName}</span>}
+            {sale.printSettings.thermalShowCustomer && <span>Client : {sale.customerName || "Comptoir"}</span>}
           </div>
           <dl className="receipt-meta">
-            <dt>N° Ticket</dt><dd>{sale.saleNumber}</dd>
-            <dt>Client</dt><dd>{sale.customerName || "Client comptoir"}</dd>
-            <dt>Vendeur</dt><dd>{sale.workerName}</dd>
+            {sale.printSettings.thermalShowSaleNumber && <><dt>N° Ticket</dt><dd>{sale.saleNumber}</dd></>}
+            {sale.printSettings.thermalShowCustomer && <><dt>Client</dt><dd>{sale.customerName || "Client comptoir"}</dd></>}
+            {sale.printSettings.thermalShowCashier && <><dt>Vendeur</dt><dd>{sale.workerName}</dd></>}
             <dt>Mode de paiement</dt><dd>{{ cash: "Espèces", credit: "Crédit client", partial: "Espèces + Crédit" }[sale.paymentMode]}</dd>
           </dl>
           <div className="table">
@@ -1898,8 +1941,9 @@ export function SaleDetails() {
             {sale.changeCents > 0 && <><dt>Monnaie rendue</dt><dd>{centsToMad(sale.changeCents)}</dd></>}
             <dt className="receipt-grand-total">TOTAL À PAYER</dt><dd className="receipt-grand-total">{centsToMad(sale.totalCents)}</dd>
           </dl>
-          <footer className="receipt-footer"><p>Merci de votre visite !</p><p>{sale.receiptFooter || "Merci pour votre confiance"}</p></footer>
+          {sale.printSettings.thermalFooterText && <footer className="receipt-footer"><p>{sale.printSettings.thermalFooterText}</p></footer>}
           </section>
+          )}
         </>
       )}
     </main>

@@ -1,3 +1,5 @@
+import type { BookOcrResult } from "./native-ocr";
+
 const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
 const allowedExtensions = /\.(?:jpe?g|png|webp)$/i;
 export const MAX_BOOK_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -68,5 +70,30 @@ export function ocrSuggestions(text: string) {
   return {
     title: lines[0] ?? "",
     rawText: lines.join("\n").slice(0, 3000),
+  };
+}
+
+export function mergeSelectedRegionResult(
+  fullCover: BookOcrResult,
+  selectedRegion: BookOcrResult,
+): BookOcrResult {
+  return {
+    ...selectedRegion,
+    author: selectedRegion.author ?? fullCover.author,
+    authorConfidence:
+      selectedRegion.authorConfidence ?? fullCover.authorConfidence,
+    isbn10: selectedRegion.isbn10 ?? fullCover.isbn10,
+    isbn13: selectedRegion.isbn13 ?? fullCover.isbn13,
+    detectedLanguages: Array.from(
+      new Set([
+        ...selectedRegion.detectedLanguages,
+        ...fullCover.detectedLanguages,
+      ]),
+    ),
+    alternatives: selectedRegion.alternatives.filter(
+      (candidate, index, all) =>
+        candidate.text !== selectedRegion.title &&
+        all.findIndex((other) => other.text === candidate.text) === index,
+    ),
   };
 }

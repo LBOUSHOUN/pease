@@ -31,10 +31,16 @@ export function sessionCookieOptions(production = config.NODE_ENV === "productio
     path: "/",
   };
 }
+export function isAllowedDesktopOrigin(origin: string | undefined, production: boolean) {
+  return origin === "http://tauri.localhost" ||
+    origin === "tauri://localhost" ||
+    (!production &&
+      (origin === "http://127.0.0.1:5173" || origin === "http://localhost:5173"));
+}
 export function isDesktopRequest(req: FastifyRequest) {
   const origin = req.headers.origin;
   return req.headers["x-maktaba-client"] === "tauri-desktop" &&
-    (origin === "http://tauri.localhost" || origin === "tauri://localhost");
+    isAllowedDesktopOrigin(origin, config.NODE_ENV === "production");
 }
 export async function createSession(userId: number, reply: FastifyReply, desktop = false): Promise<CreatedSession | undefined> {
   const token = randomBytes(32).toString("base64url"),

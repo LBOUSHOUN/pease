@@ -7,6 +7,7 @@ export type BarcodeInputProps = {
   value: string;
   onChange: (value: string) => void;
   onScan?: (value: string) => void | Promise<void>;
+  onResolve?: (value: string) => void | Promise<void>;
   mode: "capture" | "lookup" | "serialized-unit" | "inventory" | "pos";
   label?: string;
   disabled?: boolean;
@@ -14,11 +15,13 @@ export type BarcodeInputProps = {
   allowCamera?: boolean;
   inputRef?: RefObject<HTMLInputElement | null>;
   placeholder?: string;
+  resolveLabel?: string;
 };
 export function BarcodeInput({
   value,
   onChange,
   onScan,
+  onResolve,
   mode,
   label = "Code-barres",
   disabled,
@@ -26,6 +29,7 @@ export function BarcodeInput({
   allowCamera = true,
   inputRef,
   placeholder = "Scannez ou saisissez un code-barres",
+  resolveLabel = "Rechercher",
 }: BarcodeInputProps) {
   const id = useId();
   const localRef = useRef<HTMLInputElement>(null);
@@ -48,6 +52,8 @@ export function BarcodeInput({
         autoComplete="off" value={value} disabled={disabled} required={required}
         placeholder={placeholder} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)}
         onChange={(event) => { onChange(event.target.value); setFeedback(""); }} />
+      {onResolve && <button type="button" disabled={disabled || !value}
+        onClick={() => void onResolve(value)}>{resolveLabel}</button>}
       <button type="button" className="secondary" disabled={disabled}
         aria-label="Scanner" onClick={() => ref.current?.focus()}>Scanner</button>
       {allowCamera && <button type="button" className="secondary" disabled={disabled}

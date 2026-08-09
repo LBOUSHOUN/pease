@@ -728,7 +728,7 @@ export async function registerPhase3(app: FastifyInstance) {
       if (!p.success) return bad(reply, "Identifiant invalide.");
       const [row] = await sql<
         Row[]
-      >`select s.*,c.full_name customer_name,u.full_name worker_name,(select count(*) from sale_items where sale_id=s.id)::int item_count,a.shop_name,a.phone shop_phone,a.address shop_address,a.receipt_footer from sales s left join customers c on c.id=s.customer_id join users u on u.id=s.cashier_id cross join app_settings a where s.id=${p.data.id}`;
+      >`select s.*,c.full_name customer_name,u.full_name worker_name,(select count(*) from sale_items where sale_id=s.id)::int item_count,a.shop_name,a.phone shop_phone,a.address shop_address,a.receipt_footer,a.business_subtitle,a.email shop_email,a.website,a.ice,a.tax_id,a.rc,a.print_logo_data_url,a.a4_show_logo,a.a4_show_address,a.a4_show_phone,a.a4_show_email,a.a4_show_legal_ids,a.a4_show_thank_you,a.a4_thank_you_text,a.a4_footer_text,a.a4_signature_client,a.a4_signature_stamp,a.thermal_show_logo,a.thermal_show_shop_name,a.thermal_show_address,a.thermal_show_phone,a.thermal_show_ice,a.thermal_show_sale_number,a.thermal_show_cashier,a.thermal_show_customer,a.thermal_footer_text from sales s left join customers c on c.id=s.customer_id join users u on u.id=s.cashier_id cross join app_settings a where s.id=${p.data.id}`;
       if (!row) return bad(reply, "Vente introuvable.", 404);
       const items = await sql<
           Row[]
@@ -759,6 +759,34 @@ export async function registerPhase3(app: FastifyInstance) {
         shopPhone: row.shop_phone,
         shopAddress: row.shop_address,
         receiptFooter: row.receipt_footer,
+        printSettings: {
+          businessSubtitle: row.business_subtitle,
+          email: row.shop_email,
+          website: row.website,
+          ice: row.ice,
+          taxId: row.tax_id,
+          rc: row.rc,
+          printLogoDataUrl: row.print_logo_data_url,
+          a4ShowLogo: row.a4_show_logo,
+          a4ShowAddress: row.a4_show_address,
+          a4ShowPhone: row.a4_show_phone,
+          a4ShowEmail: row.a4_show_email,
+          a4ShowLegalIds: row.a4_show_legal_ids,
+          a4ShowThankYou: row.a4_show_thank_you,
+          a4ThankYouText: row.a4_thank_you_text,
+          a4FooterText: row.a4_footer_text,
+          a4SignatureClient: row.a4_signature_client,
+          a4SignatureStamp: row.a4_signature_stamp,
+          thermalShowLogo: row.thermal_show_logo,
+          thermalShowShopName: row.thermal_show_shop_name,
+          thermalShowAddress: row.thermal_show_address,
+          thermalShowPhone: row.thermal_show_phone,
+          thermalShowIce: row.thermal_show_ice,
+          thermalShowSaleNumber: row.thermal_show_sale_number,
+          thermalShowCashier: row.thermal_show_cashier,
+          thermalShowCustomer: row.thermal_show_customer,
+          thermalFooterText: row.thermal_footer_text,
+        },
         items: items.map((i) => ({
           id: Number(i.id),
           productId: Number(i.product_id),

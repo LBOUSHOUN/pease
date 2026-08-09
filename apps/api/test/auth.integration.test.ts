@@ -14,6 +14,7 @@ beforeAll(async () => {
   process.env.NODE_ENV = "test";
   process.env.LOG_LEVEL = "silent";
   process.env.LOGIN_RATE_LIMIT = "8";
+  process.env.POSTGRES_DOCKER_CONTAINER = "double-library-db";
   const admin = postgres(
     "postgresql://maktaba:maktaba_dev@127.0.0.1:5433/postgres",
   );
@@ -458,6 +459,21 @@ describe("online authentication", () => {
     const [audit] =
       await database.sql`select count(*)::int count from audit_logs where action='account.profile_updated' and user_id=1`;
     expect(audit!.count).toBe(1);
+  });
+  it("issues a native bearer session to the Tauri Vite development origin", async () => {
+    await owner();
+    const login = await app.inject({
+      method: "POST",
+      url: "/api/auth/login",
+      headers: {
+        origin: "http://127.0.0.1:5173",
+        "x-maktaba-client": "tauri-desktop",
+      },
+      payload: { login: "owner", password: "Secret123" },
+    });
+    expect(login.statusCode, login.body).toBe(200);
+    expect(login.json().desktopSession.token).toHaveLength(43);
+    expect(login.headers["set-cookie"]).toBeUndefined();
   });
 
   it("returns 401 for wrong and unknown credentials", async () => {
@@ -2240,12 +2256,25 @@ describe("online administration, reports, exports and settings", () => {
         timezone: "Africa/Casablanca",
         receiptWidth: 58,
         labelSize: "50x30",
+        a4SignatureClient: false,
+        a4SignatureStamp: false,
+        a4ThankYouText: "Merci pour votre confiance.",
+        thermalFooterText: "À bientôt.",
       },
     });
     expect(update.statusCode).toBe(200);
     const [stored] =
       await database.sql`select internal_barcode from products where id=${product.id}`;
     expect(stored!.internal_barcode).toBe(product.internalBarcode);
+    const updatedSettings = (
+      await app.inject({ url: "/api/settings", headers: { cookie: admin } })
+    ).json();
+    expect((await app.inject({ url: "/api/settings/print" })).statusCode).toBe(401);
+    expect((await app.inject({ url: "/api/settings/print", headers: { cookie: admin } })).statusCode).toBe(200);
+    expect(updatedSettings.a4SignatureClient).toBe(false);
+    expect(updatedSettings.a4SignatureStamp).toBe(false);
+    expect(updatedSettings.a4ThankYouText).toBe("Merci pour votre confiance.");
+    expect(updatedSettings.thermalFooterText).toBe("À bientôt.");
     expect(
       (
         await app.inject({

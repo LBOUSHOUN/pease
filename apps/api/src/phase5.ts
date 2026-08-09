@@ -20,11 +20,49 @@ import {
 } from "@maktaba/validation";
 import type { Role } from "@maktaba/shared-types";
 import { sql } from "./db/index.js";
-import { requirePermission } from "./auth.js";
+import { authenticate, requirePermission } from "./auth.js";
 import { permissions } from "./permissions.js";
 import { config } from "./config.js";
 
 type Row = Record<string, unknown>;
+const jpegDimensions = (bytes: Buffer): [number, number] | null => {
+  let offset = 2;
+  while (offset + 9 < bytes.length) {
+    if (bytes[offset] !== 0xff) return null;
+    const marker = bytes[offset + 1]!;
+    const length = bytes.readUInt16BE(offset + 2);
+    if (length < 2 || offset + 2 + length > bytes.length) return null;
+    if ([0xc0, 0xc1, 0xc2, 0xc3, 0xc5, 0xc6, 0xc7, 0xc9, 0xca, 0xcb, 0xcd, 0xce, 0xcf].includes(marker))
+      return [bytes.readUInt16BE(offset + 7), bytes.readUInt16BE(offset + 5)];
+    offset += 2 + length;
+  }
+  return null;
+};
+const imageDimensions = (kind: string, bytes: Buffer): [number, number] | null => {
+  if (kind === "png" && bytes.length >= 24) return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+  if (kind === "jpeg") return jpegDimensions(bytes);
+  if (kind === "webp" && bytes.length >= 30 && bytes.toString("ascii", 12, 16) === "VP8X")
+    return [1 + bytes.readUIntLE(24, 3), 1 + bytes.readUIntLE(27, 3)];
+  if (kind === "webp" && bytes.length >= 30 && bytes.toString("ascii", 12, 16) === "VP8 " && bytes.subarray(23, 26).equals(Buffer.from([0x9d, 0x01, 0x2a])))
+    return [bytes.readUInt16LE(26) & 0x3fff, bytes.readUInt16LE(28) & 0x3fff];
+  if (kind === "webp" && bytes.length >= 26 && bytes.toString("ascii", 12, 16) === "VP8L" && bytes[20] === 0x2f)
+    return [1 + bytes[21]! + ((bytes[22]! & 0x3f) << 8), 1 + (bytes[22]! >> 6) + (bytes[23]! << 2) + ((bytes[24]! & 0x0f) << 10)];
+  return null;
+};
+const validPrintLogo = (value: string | null) => {
+  if (!value) return true;
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) return false;
+  const bytes = Buffer.from(match[2]!, "base64");
+  if (!bytes.length || bytes.length > 512 * 1024) return false;
+  const signatureValid = match[1] === "png"
+    ? bytes.length >= 24 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+    : match[1] === "jpeg"
+      ? bytes.length >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9
+      : bytes.length >= 30 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP";
+  const dimensions = signatureValid ? imageDimensions(match[1]!, bytes) : null;
+  return Boolean(dimensions && dimensions[0] > 0 && dimensions[1] > 0 && dimensions[0] <= 2000 && dimensions[1] <= 2000);
+};
 const bad = (reply: FastifyReply, message: string, status = 400) =>
   reply
     .code(status)
@@ -307,6 +345,20 @@ const backupPath = (filename: string) => {
     throw new Error("PATH");
   return path;
 };
+const dockerContainerPattern = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
+export function resolvePostgresDockerContainer(value = config.POSTGRES_DOCKER_CONTAINER) {
+  if (!value) throw new Error("BACKUP_RUNTIME_NOT_CONFIGURED");
+  if (!dockerContainerPattern.test(value))
+    throw new Error("BACKUP_RUNTIME_INVALID_CONTAINER");
+  return value;
+}
+export function postgresDockerArguments(
+  tool: "pg_dump" | "pg_restore",
+  args: string[],
+  container = resolvePostgresDockerContainer(),
+) {
+  return ["exec", ...(tool === "pg_restore" ? ["-i"] : []), container, tool, ...args];
+}
 async function docker(
   args: string[],
   output?: NodeJS.WritableStream,
@@ -316,11 +368,7 @@ async function docker(
     stdio: ["ignore", output ? "pipe" : "ignore", "pipe"],
   });
 
-  let error = "";
-
-  child.stderr?.on("data", (chunk) => {
-    error += String(chunk).slice(0, 1000);
-  });
+  child.stderr?.resume();
 
   const processFinished = new Promise<void>((resolveProcess, rejectProcess) => {
     child.once("error", rejectProcess);
@@ -331,9 +379,7 @@ async function docker(
         return;
       }
 
-      rejectProcess(
-        new Error(`Outil PostgreSQL indisponible (${code}): ${error}`),
-      );
+      rejectProcess(new Error(`BACKUP_TOOL_FAILED_${code ?? "UNKNOWN"}`));
     });
   });
 
@@ -356,11 +402,7 @@ async function dockerInput(
     stdio: ["pipe", "ignore", "pipe"],
   });
 
-  let error = "";
-
-  child.stderr?.on("data", (chunk) => {
-    error += String(chunk).slice(0, 1000);
-  });
+  child.stderr?.resume();
 
   if (!child.stdin) {
     child.kill();
@@ -376,9 +418,7 @@ async function dockerInput(
         return;
       }
 
-      rejectProcess(
-        new Error(`Outil PostgreSQL indisponible (${code}): ${error}`),
-      );
+      rejectProcess(new Error(`BACKUP_TOOL_FAILED_${code ?? "UNKNOWN"}`));
     });
   });
 
@@ -397,17 +437,14 @@ async function createBackupFile(filename: string) {
     url = new URL(config.DATABASE_URL),
     db = url.pathname.slice(1);
   await docker(
-    [
-      "exec",
-      "deploy-postgres-1",
-      "pg_dump",
+    postgresDockerArguments("pg_dump", [
       "-U",
       decodeURIComponent(url.username),
       "-d",
       db,
       "-Fc",
       "--no-owner",
-    ],
+    ]),
     createWriteStream(file),
   );
   return file;
@@ -827,15 +864,58 @@ export async function registerPhase5(app: FastifyInstance) {
   );
 
   app.get(
+    "/api/settings/print",
+    { preHandler: authenticate },
+    async () => {
+      const [s] = await sql<Row[]>`select * from app_settings where id=1`;
+      return {
+        shopName: s!.shop_name, businessSubtitle: s!.business_subtitle, phone: s!.phone,
+        email: s!.email, website: s!.website, address: s!.address, ice: s!.ice,
+        taxId: s!.tax_id, rc: s!.rc, printLogoDataUrl: s!.print_logo_data_url,
+        a4ShowLogo: s!.a4_show_logo, a4ShowAddress: s!.a4_show_address,
+        a4ShowPhone: s!.a4_show_phone, a4ShowEmail: s!.a4_show_email,
+        a4ShowLegalIds: s!.a4_show_legal_ids, a4ShowThankYou: s!.a4_show_thank_you,
+        a4ThankYouText: s!.a4_thank_you_text, a4FooterText: s!.a4_footer_text,
+        a4SignatureClient: s!.a4_signature_client, a4SignatureStamp: s!.a4_signature_stamp,
+      };
+    },
+  );
+  app.get(
     "/api/settings",
     { preHandler: requirePermission("settings.view") },
     async () => {
       const [s] = await sql<Row[]>`select * from app_settings where id=1`;
       return {
         shopName: s!.shop_name,
+        businessSubtitle: s!.business_subtitle,
         phone: s!.phone,
+        email: s!.email,
+        website: s!.website,
         address: s!.address,
+        ice: s!.ice,
+        taxId: s!.tax_id,
+        rc: s!.rc,
         receiptFooter: s!.receipt_footer,
+        printLogoDataUrl: s!.print_logo_data_url,
+        a4ShowLogo: s!.a4_show_logo,
+        a4ShowAddress: s!.a4_show_address,
+        a4ShowPhone: s!.a4_show_phone,
+        a4ShowEmail: s!.a4_show_email,
+        a4ShowLegalIds: s!.a4_show_legal_ids,
+        a4ShowThankYou: s!.a4_show_thank_you,
+        a4ThankYouText: s!.a4_thank_you_text,
+        a4FooterText: s!.a4_footer_text,
+        a4SignatureClient: s!.a4_signature_client,
+        a4SignatureStamp: s!.a4_signature_stamp,
+        thermalShowLogo: s!.thermal_show_logo,
+        thermalShowShopName: s!.thermal_show_shop_name,
+        thermalShowAddress: s!.thermal_show_address,
+        thermalShowPhone: s!.thermal_show_phone,
+        thermalShowIce: s!.thermal_show_ice,
+        thermalShowSaleNumber: s!.thermal_show_sale_number,
+        thermalShowCashier: s!.thermal_show_cashier,
+        thermalShowCustomer: s!.thermal_show_customer,
+        thermalFooterText: s!.thermal_footer_text,
         currency: s!.currency,
         timezone: s!.timezone,
         barcodePrefix: s!.barcode_prefix,
@@ -864,8 +944,10 @@ export async function registerPhase5(app: FastifyInstance) {
         return bad(reply, "Fuseau horaire invalide.");
       }
       const x = parsed.data;
+      if (!validPrintLogo(x.printLogoDataUrl))
+        return bad(reply, "Le logo est invalide ou trop volumineux.");
       await sql.begin(async (tx) => {
-        await tx`update app_settings set shop_name=${x.shopName},phone=${x.phone},address=${x.address},receipt_footer=${x.receiptFooter},currency=${x.currency},timezone=${x.timezone},barcode_prefix=${x.barcodePrefix},low_stock_default=${x.lowStockDefault},receipt_width=${x.receiptWidth},show_barcode_on_receipt=${x.showBarcodeOnReceipt},show_qr_on_label=${x.showQrOnLabel},show_price_on_label=${x.showPriceOnLabel},label_size=${x.labelSize},backup_retention=coalesce(${x.backupRetention ?? null},backup_retention),session_timeout_minutes=${x.sessionTimeoutMinutes},updated_at=now() where id=1`;
+        await tx`update app_settings set shop_name=${x.shopName},business_subtitle=${x.businessSubtitle},phone=${x.phone},email=${x.email},website=${x.website},address=${x.address},ice=${x.ice},tax_id=${x.taxId},rc=${x.rc},receipt_footer=${x.receiptFooter},print_logo_data_url=${x.printLogoDataUrl},a4_show_logo=${x.a4ShowLogo},a4_show_address=${x.a4ShowAddress},a4_show_phone=${x.a4ShowPhone},a4_show_email=${x.a4ShowEmail},a4_show_legal_ids=${x.a4ShowLegalIds},a4_show_thank_you=${x.a4ShowThankYou},a4_thank_you_text=${x.a4ThankYouText},a4_footer_text=${x.a4FooterText},a4_signature_client=${x.a4SignatureClient},a4_signature_stamp=${x.a4SignatureStamp},thermal_show_logo=${x.thermalShowLogo},thermal_show_shop_name=${x.thermalShowShopName},thermal_show_address=${x.thermalShowAddress},thermal_show_phone=${x.thermalShowPhone},thermal_show_ice=${x.thermalShowIce},thermal_show_sale_number=${x.thermalShowSaleNumber},thermal_show_cashier=${x.thermalShowCashier},thermal_show_customer=${x.thermalShowCustomer},thermal_footer_text=${x.thermalFooterText},currency=${x.currency},timezone=${x.timezone},barcode_prefix=${x.barcodePrefix},low_stock_default=${x.lowStockDefault},receipt_width=${x.receiptWidth},show_barcode_on_receipt=${x.showBarcodeOnReceipt},show_qr_on_label=${x.showQrOnLabel},show_price_on_label=${x.showPriceOnLabel},label_size=${x.labelSize},backup_retention=coalesce(${x.backupRetention ?? null},backup_retention),session_timeout_minutes=${x.sessionTimeoutMinutes},updated_at=now() where id=1`;
         await tx`insert into audit_logs(user_id,action,entity_type,entity_id,new_values_json) values(${req.user!.id},'settings.updated','settings',1,${JSON.stringify({ timezone: x.timezone, receiptWidth: x.receiptWidth, labelSize: x.labelSize })})`;
       });
       return { ok: true };
@@ -956,7 +1038,7 @@ export async function registerPhase5(app: FastifyInstance) {
         if (info.size !== Number(b.size_bytes) || sum !== b.checksum_sha256)
           throw new Error("CHECKSUM");
         await dockerInput(
-          ["exec", "-i", "deploy-postgres-1", "pg_restore", "--list"],
+          postgresDockerArguments("pg_restore", ["--list"]),
           createReadStream(file),
         );
         await sql`update backups set status='verified',verified_at=now() where id=${id}`;
@@ -989,11 +1071,7 @@ export async function registerPhase5(app: FastifyInstance) {
         const url = new URL(config.DATABASE_URL),
           database = url.pathname.slice(1);
         await dockerInput(
-          [
-            "exec",
-            "-i",
-            "deploy-postgres-1",
-            "pg_restore",
+          postgresDockerArguments("pg_restore", [
             "-U",
             decodeURIComponent(url.username),
             "-d",
@@ -1002,7 +1080,7 @@ export async function registerPhase5(app: FastifyInstance) {
             "--if-exists",
             "--no-owner",
             "--exit-on-error",
-          ],
+          ]),
           createReadStream(source),
         );
         try {

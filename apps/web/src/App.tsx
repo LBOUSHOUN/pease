@@ -27,7 +27,16 @@ import { scannerContexts, useScannerContext } from "./scanner-context";
 import { clearInMemoryDesktopSessionToken, deleteDesktopSessionToken, DesktopTokenStorageError, isNativeDesktop, saveDesktopSessionToken } from "./desktop-session";
 import { connectionDiagnostics, recordConnectionAttempt, resetConnectionDiagnostics, type ConnectionDiagnostics } from "./connection-diagnostics";
 import { clearOfflineAuthSnapshot, saveOfflineAuthSnapshot } from "./offline-auth";
-import { detectNativeBookAssistantAvailability } from "./app-runtime";
+import {
+  getAppRuntimeStatus,
+  nativeBookAssistantCapability,
+  type AppRuntimeStatus,
+} from "./app-runtime";
+import {
+  diagnoseNativeOcrRuntime,
+  type OcrDiagnostic,
+} from "./native-ocr";
+import { NativeRuntimeDiagnostic } from "./NativeRuntimeDiagnostic";
 const Dashboard = lazy(() => import("./Dashboard"));
 const AccountPage = lazy(() => import("./Account"));
 const BookAssistant = lazy(() => import("./BookAssistant"));
@@ -178,13 +187,35 @@ export default function App() {
     [loggingOut, setLoggingOut] = useState(false),
     [logoutError, setLogoutError] = useState(""),
     [nativeBookAssistantAvailable, setNativeBookAssistantAvailable] =
-      useState(false);
+      useState(false),
+    [appRuntimeStatus, setAppRuntimeStatus] = useState<AppRuntimeStatus>(),
+    [ocrRuntimeDiagnostic, setOcrRuntimeDiagnostic] = useState<OcrDiagnostic>();
   const logoutAction = useRef<() => Promise<void>>(undefined);
   useEffect(() => {
     if (!isNativeDesktop()) return;
     let active = true;
-    void detectNativeBookAssistantAvailability().then((available) => {
-      if (active) setNativeBookAssistantAvailable(available);
+    void getAppRuntimeStatus()
+      .then((status) => {
+        if (!active) return;
+        setAppRuntimeStatus(status);
+        setNativeBookAssistantAvailable(
+          nativeBookAssistantCapability(status, {
+            development: import.meta.env.DEV,
+            developmentOverride:
+              import.meta.env.VITE_ENABLE_BOOK_ASSISTANT_IN_TAURI_DEV,
+          }),
+        );
+      })
+      .catch(() => {
+        if (active)
+          setAppRuntimeStatus({
+            isNative: true,
+            isPackaged: false,
+            ocrAvailable: false,
+          });
+      });
+    void diagnoseNativeOcrRuntime().then((diagnostic) => {
+      if (active) setOcrRuntimeDiagnostic(diagnostic);
     });
     return () => {
       active = false;
@@ -323,6 +354,12 @@ export default function App() {
         offline={offline}
         retry={retry}
         nativeBookAssistantAvailable={nativeBookAssistantAvailable}
+      />
+      <NativeRuntimeDiagnostic
+        native={isNativeDesktop()}
+        enabled={isNativeDesktop() && import.meta.env.VITE_ENABLE_NATIVE_DIAGNOSTIC === "true"}
+        status={appRuntimeStatus}
+        ocr={ocrRuntimeDiagnostic}
       />
     </BrowserRouter>
   );

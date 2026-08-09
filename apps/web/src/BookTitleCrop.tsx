@@ -2,6 +2,16 @@ import { useEffect, useRef, useState, type PointerEvent } from "react";
 
 export type CropSelection = { x: number; y: number; width: number; height: number };
 
+export function paddedCropSelection(selection: CropSelection, paddingRatio = 0.04): CropSelection {
+  const paddingX = selection.width * paddingRatio;
+  const paddingY = selection.height * paddingRatio;
+  const x = Math.max(0, selection.x - paddingX);
+  const y = Math.max(0, selection.y - paddingY);
+  const right = Math.min(1, selection.x + selection.width + paddingX);
+  const bottom = Math.min(1, selection.y + selection.height + paddingY);
+  return { x, y, width: right - x, height: bottom - y };
+}
+
 export default function BookTitleCrop({
   imageUrl,
   onCrop,
@@ -51,17 +61,18 @@ export default function BookTitleCrop({
   const crop = () => {
     const image = imageRef.current;
     if (!image || !selection || selection.width < 0.03 || selection.height < 0.03) return;
+    const processingSelection = paddedCropSelection(selection);
     const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * selection.width));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * selection.height));
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * processingSelection.width));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * processingSelection.height));
     canvas
       .getContext("2d")
       ?.drawImage(
         image,
-        image.naturalWidth * selection.x,
-        image.naturalHeight * selection.y,
-        canvas.width,
-        canvas.height,
+        image.naturalWidth * processingSelection.x,
+        image.naturalHeight * processingSelection.y,
+        image.naturalWidth * processingSelection.width,
+        image.naturalHeight * processingSelection.height,
         0,
         0,
         canvas.width,

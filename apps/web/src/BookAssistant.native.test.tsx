@@ -102,4 +102,59 @@ describe("assistant livre OCR natif", () => {
       }),
     ).toBe(false);
   });
+
+  it("conserve la photo, affiche l’erreur native sûre et permet de réessayer", async () => {
+    vi.mocked(analyzeBookCover)
+      .mockRejectedValueOnce(new Error("Le moteur OCR n’a pas pu démarrer."))
+      .mockResolvedValueOnce({
+        title: "Titre après nouvel essai",
+        author: null,
+        isbn10: null,
+        isbn13: null,
+        titleConfidence: 86,
+        authorConfidence: null,
+        alternatives: [],
+        detectedLanguages: ["fra"],
+        warnings: [],
+      });
+    render(
+      <MemoryRouter>
+        <BookAssistant user={user} />
+      </MemoryRouter>,
+    );
+    const file = new File(["photo-private"], "cover.jpg", {
+      type: "image/jpeg",
+    });
+    fireEvent.change(screen.getByLabelText("Importer une image"), {
+      target: { files: [file] },
+    });
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Analyser la couverture" }),
+    );
+
+    expect(
+      await screen.findByText("Le moteur OCR n’a pas pu démarrer."),
+    ).toBeVisible();
+    expect(screen.getByAltText("Aperçu local de la couverture")).toHaveAttribute(
+      "src",
+      "blob:local",
+    );
+    const retry = screen.getByRole("button", { name: "Réessayer" });
+    expect(retry).not.toBeDisabled();
+    const attemptsBeforeRetry = vi.mocked(analyzeBookCover).mock.calls.length;
+    fireEvent.click(retry);
+    await waitFor(() =>
+      expect(analyzeBookCover).toHaveBeenCalledTimes(attemptsBeforeRetry + 1),
+    );
+    expect(screen.getByLabelText("Titre")).toHaveValue(
+      "Titre après nouvel essai",
+    );
+    expect(
+      vi.mocked(request).mock.calls.some(([, options]) =>
+        JSON.stringify(
+          options && "json" in options ? options.json : {},
+        ).includes("photo-private"),
+      ),
+    ).toBe(false);
+  });
 });

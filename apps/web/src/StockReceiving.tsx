@@ -83,10 +83,7 @@ export default function StockReceiving({ user }: { user: SafeUser }) {
       </div>
       <section className="section-card receiving-scanner">
         <BarcodeInput inputRef={input} mode="lookup" value={barcode}
-          onChange={setBarcode} onScan={lookup} label="Code-barres du produit" />
-        <div className="inline-actions">
-          <button type="button" onClick={() => void lookup(barcode)}>Rechercher</button>
-        </div>
+          onChange={setBarcode} onScan={lookup} onResolve={lookup} label="Code-barres du produit" />
         <small>Le scanner reste prêt pour la réception suivante.</small>
       </section>
       {error && <div className="error" role="alert">{error}</div>}

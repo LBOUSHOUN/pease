@@ -21,6 +21,7 @@ import type {
   SupplierLedgerResponse,
   SupplierListResponse,
   BarcodeResolution,
+  PrintSettings,
 } from "@maktaba/shared-types";
 import { request } from "./api";
 import { centsToMad, madToCents } from "./money";
@@ -34,6 +35,7 @@ import {
 import { useScannerContext } from "./scanner-context";
 import CameraScanner from "./CameraScanner";
 import { isAbortError } from "./request-error";
+import { CommercialDocument } from "./CommercialDocument";
 
 const allowed = (user: SafeUser, permission: string) =>
   user.permissions.includes(permission);
@@ -688,10 +690,11 @@ export function PurchaseForm({ user }: { user: SafeUser }) {
 export function PurchaseDetails() {
   const { id } = useParams(),
     [data, setData] = useState<PurchaseDetail>(),
+    [printSettings, setPrintSettings] = useState<PrintSettings>(),
     [error, setError] = useState("");
   useEffect(() => {
-    request<PurchaseDetail>(`/purchases/${id}`)
-      .then(setData)
+    Promise.all([request<PurchaseDetail>(`/purchases/${id}`), request<PrintSettings>("/settings/print")])
+      .then(([document, settings]) => { setData(document); setPrintSettings(settings); })
       .catch((e) => setError(errorMessage(e)));
   }, [id]);
   return (
@@ -699,35 +702,36 @@ export function PurchaseDetails() {
       <ErrorBox value={error} />
       {data && (
         <>
-          <div className="title">
+          <div className="title print-preview-controls">
             <h1>{data.purchaseNumber}</h1>
             <button onClick={() => window.print()}>Imprimer</button>
           </div>
-          <p>
-            {data.supplierName} · total {centsToMad(data.totalCents)} · payé{" "}
-            {centsToMad(data.cashPaidCents)} · crédit{" "}
-            {centsToMad(data.creditAmountCents)}
-          </p>
-          <table>
-            <thead>
-              <tr>
-                <th>Produit</th>
-                <th>Qté</th>
-                <th>Prix achat</th>
-                <th>Total</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((i) => (
-                <tr key={i.id}>
-                  <td>{i.productName}</td>
-                  <td>{i.quantity}</td>
-                  <td>{centsToMad(i.purchaseUnitPriceCents)}</td>
-                  <td>{centsToMad(i.lineTotalCents)}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <CommercialDocument
+            type="BON D’ACHAT"
+            number={data.purchaseNumber}
+            date={data.createdAt}
+            company={{ name: printSettings?.shopName, subtitle: printSettings?.businessSubtitle,
+              address: printSettings?.a4ShowAddress ? printSettings.address : null,
+              phone: printSettings?.a4ShowPhone ? printSettings.phone : null,
+              email: printSettings?.a4ShowEmail ? printSettings.email : null,
+              website: printSettings?.website,
+              ice: printSettings?.a4ShowLegalIds ? printSettings.ice : null,
+              taxId: printSettings?.a4ShowLegalIds ? printSettings.taxId : null,
+              rc: printSettings?.a4ShowLegalIds ? printSettings.rc : null }}
+            logoSrc={printSettings?.a4ShowLogo ? printSettings.printLogoDataUrl : null}
+            footer={printSettings?.a4FooterText}
+            showStampSignature={printSettings?.a4SignatureStamp}
+            party={{ label: "Fournisseur", name: data.supplierName, reference: data.invoiceNumber }}
+            workerName={data.workerName}
+            lines={data.items.map((item) => ({ id: item.id, designation: item.productName, quantity: item.quantity, unitPriceCents: item.purchaseUnitPriceCents, amountCents: item.lineTotalCents }))}
+            totals={[
+              { label: "Total", cents: data.totalCents, emphasis: true },
+              { label: "Montant payé", cents: data.cashPaidCents },
+              ...(data.creditAmountCents > 0 ? [{ label: "Reste à payer", cents: data.creditAmountCents }] : []),
+            ]}
+            finalTotalCents={data.totalCents}
+            note={data.notes}
+          />
         </>
       )}
     </main>
@@ -866,7 +870,7 @@ export function ExpenseDetails({ user }: { user: SafeUser }) {
       <ErrorBox value={error} />
       {data && (
         <>
-          <div className="title">
+          <div className="title print-preview-controls">
             <h1>{data.description}</h1>
             <div>
               <button onClick={() => window.print()}>Imprimer</button>{" "}
@@ -1168,10 +1172,11 @@ export function ReturnForm() {
 export function ReturnDetails() {
   const { id } = useParams(),
     [data, setData] = useState<ReturnDetail>(),
+    [printSettings, setPrintSettings] = useState<PrintSettings>(),
     [error, setError] = useState("");
   useEffect(() => {
-    request<ReturnDetail>(`/returns/${id}`)
-      .then(setData)
+    Promise.all([request<ReturnDetail>(`/returns/${id}`), request<PrintSettings>("/settings/print")])
+      .then(([document, settings]) => { setData(document); setPrintSettings(settings); })
       .catch((e) => setError(errorMessage(e)));
   }, [id]);
   return (
@@ -1179,36 +1184,37 @@ export function ReturnDetails() {
       <ErrorBox value={error} />
       {data && (
         <>
-          <div className="title">
+          <div className="title print-preview-controls">
             <h1>{data.returnNumber}</h1>
             <button onClick={() => window.print()}>Imprimer</button>
           </div>
-          <p>
-            Vente {data.saleNumber} · total {centsToMad(data.totalCents)} ·
-            crédit {centsToMad(data.debtReductionCents)} · espèces{" "}
-            {centsToMad(data.cashRefundCents)}
-          </p>
-          <p>Motif : {data.reason}</p>
-          <table>
-            <thead>
-              <tr>
-                <th>Produit</th>
-                <th>Qté</th>
-                <th>Montant</th>
-                <th>Stock</th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.items.map((i) => (
-                <tr key={i.id}>
-                  <td>{i.productName}</td>
-                  <td>{i.quantity}</td>
-                  <td>{centsToMad(i.amountCents)}</td>
-                  <td>{i.restock ? "Restocké" : "Non restocké"}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <CommercialDocument
+            type="AVOIR"
+            number={data.returnNumber}
+            date={data.createdAt}
+            company={{ name: printSettings?.shopName, subtitle: printSettings?.businessSubtitle,
+              address: printSettings?.a4ShowAddress ? printSettings.address : null,
+              phone: printSettings?.a4ShowPhone ? printSettings.phone : null,
+              email: printSettings?.a4ShowEmail ? printSettings.email : null,
+              website: printSettings?.website,
+              ice: printSettings?.a4ShowLegalIds ? printSettings.ice : null,
+              taxId: printSettings?.a4ShowLegalIds ? printSettings.taxId : null,
+              rc: printSettings?.a4ShowLegalIds ? printSettings.rc : null }}
+            logoSrc={printSettings?.a4ShowLogo ? printSettings.printLogoDataUrl : null}
+            footer={printSettings?.a4FooterText}
+            showCustomerSignature={printSettings?.a4SignatureClient}
+            showStampSignature={printSettings?.a4SignatureStamp}
+            party={{ label: "Client", name: data.customerName || "Client comptoir", reference: data.saleNumber }}
+            workerName={data.workerName}
+            lines={data.items.map((item) => ({ id: item.id, designation: item.productName, quantity: item.quantity, amountCents: item.amountCents, status: item.restock ? "Restocké" : "Non restocké" }))}
+            totals={[
+              { label: "Total remboursé", cents: data.totalCents, emphasis: true },
+              ...(data.debtReductionCents > 0 ? [{ label: "Déduction crédit", cents: data.debtReductionCents }] : []),
+              ...(data.cashRefundCents > 0 ? [{ label: "Remboursement espèces", cents: data.cashRefundCents }] : []),
+            ]}
+            finalTotalCents={data.totalCents}
+            note={data.reason}
+          />
         </>
       )}
     </main>

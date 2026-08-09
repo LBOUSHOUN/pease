@@ -6,9 +6,24 @@ import {
   productCreateSchema,
   quickStockReceiptSchema,
   saleCreateSchema,
+  settingsUpdateSchema,
   topProductsFiltersSchema,
 } from "./index";
 describe("online validation", () => {
+  it("applies backward-compatible print defaults and rejects malformed logos", () => {
+    const legacy = {
+      shopName: "Double Library", phone: null, address: null, receiptFooter: null,
+      currency: "MAD", timezone: "Africa/Casablanca", barcodePrefix: "MKT",
+      lowStockDefault: 5, receiptWidth: 80, showBarcodeOnReceipt: true,
+      showQrOnLabel: true, showPriceOnLabel: true, labelSize: "40x30",
+      sessionTimeoutMinutes: 720,
+    };
+    const parsed = settingsUpdateSchema.parse(legacy);
+    expect(parsed.a4SignatureClient).toBe(false);
+    expect(parsed.a4SignatureStamp).toBe(false);
+    expect(parsed.thermalFooterText).toBe("Merci pour votre confiance.");
+    expect(settingsUpdateSchema.safeParse({ ...legacy, printLogoDataUrl: "data:image/svg+xml;base64,PHN2Zz4=" }).success).toBe(false);
+  });
   const owner = (password: string) =>
     ownerSchema.safeParse({
         shopName: "M",
