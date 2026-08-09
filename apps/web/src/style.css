@@ -872,6 +872,35 @@ textarea { min-height: 76px; }
 .product-form-actions { padding: .6rem; }
 .book-cover-local, .book-title-crop, .ocr-suggestions { padding: .8rem; }
 
+.book-information-form { display: grid; gap: .8rem; }
+.book-information-form > h2,
+.book-information-form > .full,
+.book-information-form > .actions { grid-column: 1 / -1; }
+.book-form-section {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .7rem .9rem;
+  min-width: 0;
+  margin: 0;
+  padding: .8rem;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+.book-form-section legend {
+  padding-inline: .35rem;
+  color: var(--color-accent-dark);
+  font-size: .78rem;
+  font-weight: 800;
+  letter-spacing: .045em;
+  text-transform: uppercase;
+}
+.book-form-section > label { display: grid; gap: .3rem; min-width: 0; }
+.book-form-section .barcode-input { min-width: 0; }
+.book-form-section .barcode-input .inline-actions {
+  grid-template-columns: minmax(12rem, 1fr) repeat(3, auto);
+}
+
 /* Final interaction consistency */
 .app-link, .table-link, .action-link,
 .page:not(.labels-page) table a:not(.button) {
@@ -1593,6 +1622,9 @@ body:has(.print-sheet) .native-runtime-diagnostic { display: none !important; }
   .account-security-form { grid-template-columns: 1fr; }
   .receiving-scanner .barcode-input .inline-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .receiving-scanner .barcode-input .inline-actions input { grid-column: 1 / -1; }
+  .book-form-section { grid-template-columns: 1fr; }
+  .book-form-section .barcode-input .inline-actions { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .book-form-section .barcode-input .inline-actions input { grid-column: 1 / -1; }
 }
 
 @media print {
