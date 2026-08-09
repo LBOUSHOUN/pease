@@ -1,7 +1,5 @@
 node_modules/
 dist/
-.env
-.env.*
 !.env.example
 !deploy/.env.production.example
 *.log
@@ -19,3 +17,4 @@ apps/desktop/src-tauri/target/
 
 # Keep the Railway backup Dockerfile tracked
 !apps/api/Dockerfile.backup
+config.bat
