@@ -5,8 +5,8 @@ import type {
   ProductListRow,
   SafeUser,
 } from "@maktaba/shared-types";
-import { request } from "./api";
-import CameraScanner from "./CameraScanner";
+import { ApiFailure, request } from "./api";
+import { BarcodeInput } from "./BarcodeInput";
 import BookCoverCamera from "./BookCoverCamera";
 import BookTitleCrop from "./BookTitleCrop";
 import {
@@ -26,6 +26,7 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
     [categories, setCategories] = useState<CategoryListResponse["rows"]>([]),
     [isbn10, setIsbn10] = useState(""),
     [isbn13, setIsbn13] = useState(""),
+    [barcode, setBarcode] = useState(""),
     [title, setTitle] = useState(""),
     [author, setAuthor] = useState(""),
     [publisher, setPublisher] = useState(""),
@@ -34,7 +35,6 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
     [error, setError] = useState(""),
     [duplicates, setDuplicates] = useState<ProductListRow[]>([]),
     [preview, setPreview] = useState(""),
-    [isbnCamera, setIsbnCamera] = useState(false),
     [coverCamera, setCoverCamera] = useState(false),
     [selectedImage, setSelectedImage] = useState<File>(),
     [cropMode, setCropMode] = useState(false),
@@ -63,6 +63,7 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
     clearTemporaryImage();
     setIsbn10("");
     setIsbn13("");
+    setBarcode("");
     setTitle("");
     setAuthor("");
     setPublisher("");
@@ -111,6 +112,19 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
     }
   };
 
+  const applyCommercialBarcode = async (raw: string) => {
+    const code = raw.trim();
+    if (!code) return;
+    setBarcode(code);
+    setStatus("Code-barres renseigné.");
+    setError("");
+    const compact = code.replace(/[\s-]/gu, "");
+    if (/^(978|979)\d{10}$/u.test(compact)) {
+      const normalized = normalizeIsbn(compact);
+      if (normalized?.isbn13 === compact) await applyIsbn(compact);
+    }
+  };
+
   const selectImage = (file?: File) => {
     if (!file) return;
     const validation = validateBookImage(file);
@@ -145,7 +159,10 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
       if (result.title && !titleEdited.current) setTitle(result.title);
       if (result.author) setAuthor(result.author);
       if (result.isbn10) setIsbn10(result.isbn10);
-      if (result.isbn13) setIsbn13(result.isbn13);
+      if (result.isbn13) {
+        setIsbn13(result.isbn13);
+        if (!barcode) setBarcode(result.isbn13);
+      }
       if (result.isbn10 || result.isbn13)
         await applyIsbn(result.isbn13 ?? result.isbn10!);
       setStatus(
@@ -201,7 +218,7 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
           productType: "physical_product",
           inventoryMode: "quantity",
           sku: null,
-          manufacturerBarcode: isbn13 || isbn10 || null,
+          manufacturerBarcode: barcode || null,
           purchasePriceCents: Math.round(Number(form.get("purchasePrice")) * 100),
           sellingPriceCents: Math.round(Number(form.get("sellingPrice")) * 100),
           wholesalePriceCents: 0,
@@ -216,7 +233,12 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
       clearTemporaryImage();
       navigate(`/products/${created.id}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "Création impossible.");
+      const barcodeError = reason instanceof ApiFailure
+        ? reason.data.fieldErrors?.manufacturerBarcode?.[0]
+        : undefined;
+      setError(barcodeError === "Ce code-barres est déjà utilisé par un autre produit."
+        ? "Ce code-barres est déjà associé à un produit."
+        : barcodeError ?? (reason instanceof Error ? reason.message : "Création impossible."));
     } finally {
       setBusy(false);
     }
@@ -241,9 +263,6 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
       <section className="section-card assistant-inputs">
         <label>Importer une image<input type="file" accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp" onChange={(event) => selectImage(event.target.files?.[0])} /></label>
         {user.permissions.includes("scanner.camera") && <button type="button" className="secondary" onClick={() => setCoverCamera(true)}>Photographier le livre</button>}
-        {user.permissions.includes("scanner.camera") && <button type="button" className="secondary" onClick={() => setIsbnCamera(true)}>Scanner l’ISBN</button>}
-        <label>ISBN manuel<input value={isbn13 || isbn10} onChange={(event) => { setIsbn13(event.target.value); setIsbn10(""); }} /></label>
-        <button type="button" onClick={() => void applyIsbn(isbn13 || isbn10)}>Vérifier l’ISBN</button>
         {preview && <div className="book-cover-local">
           <img className="book-cover-preview" src={preview} alt="Aperçu local de la couverture" />
           <p>La photo est analysée uniquement sur cet appareil. Elle ne sera ni envoyée ni enregistrée.</p>
@@ -268,7 +287,6 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
         )}
       </section>
       {coverCamera && <BookCoverCamera close={() => setCoverCamera(false)} captured={selectImage} />}
-      {isbnCamera && <CameraScanner close={() => setIsbnCamera(false)} onScan={(code) => { setIsbnCamera(false); void applyIsbn(code); }} />}
       {ocrResult && (
         <section className="section-card ocr-suggestions" aria-labelledby="ocr-results-title">
           <h2 id="ocr-results-title">Suggestions détectées</h2>
@@ -344,20 +362,29 @@ export default function BookAssistant({ user }: { user: SafeUser }) {
         </section>
       )}
       {duplicates.length > 0 && <section className="section-card"><h2>Produit déjà existant</h2>{duplicates.map((product) => <p key={product.id}><Link to={`/products/${product.id}`}>{product.name}</Link>{user.permissions.includes("stock.adjust") && <> · <Link to={`/stock/receive?productId=${product.id}`}>Ajouter du stock</Link></>}</p>)}</section>}
-      <form className="section-card grid-form" onSubmit={submit}>
+      <form className="section-card grid-form book-information-form" onSubmit={submit}>
         <h2>Informations proposées</h2>
-        <label>Titre<input dir="auto" required maxLength={200} value={title} onChange={(event) => { titleEdited.current = true; setTitle(event.target.value); }} /></label>
-        <label>Auteur<input maxLength={300} value={author} onChange={(event) => setAuthor(event.target.value)} /></label>
-        <label>ISBN-10<input value={isbn10} onChange={(event) => setIsbn10(event.target.value)} /></label>
-        <label>ISBN-13<input value={isbn13} onChange={(event) => setIsbn13(event.target.value)} /></label>
-        <label>Éditeur<input maxLength={200} value={publisher} onChange={(event) => setPublisher(event.target.value)} /></label>
-        <label>Année<input name="publicationYear" type="number" min="1000" max="2200" /></label>
-        <label>Langue<input name="bookLanguage" maxLength={40} /></label>
-        <label>Catégorie<select name="categoryId" required defaultValue=""><option value="" disabled>Choisir</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
-        <label>Prix d’achat<input name="purchasePrice" type="number" min="0" step=".01" required /></label>
-        <label>Prix de vente<input name="sellingPrice" type="number" min="0" step=".01" required /></label>
-        <label>Stock initial<input name="initialQuantity" type="number" min="0" step="1" defaultValue="0" required /></label>
-        <label>Rayon<input name="shelfLocation" maxLength={100} /></label>
+        <fieldset className="book-form-section">
+          <legend>Informations du livre</legend>
+          <label>Titre<input dir="auto" required maxLength={200} value={title} onChange={(event) => { titleEdited.current = true; setTitle(event.target.value); }} /></label>
+          <label>Auteur<input maxLength={300} value={author} onChange={(event) => setAuthor(event.target.value)} /></label>
+          <BarcodeInput mode="capture" value={barcode} onChange={setBarcode}
+            onScan={applyCommercialBarcode} label="Code-barres / EAN"
+            allowCamera={user.permissions.includes("scanner.camera")} />
+          <label>ISBN-13<input inputMode="numeric" value={isbn13} onChange={(event) => setIsbn13(event.target.value)} /></label>
+          <label>Éditeur<input maxLength={200} value={publisher} onChange={(event) => setPublisher(event.target.value)} /></label>
+          <label>ISBN-10<input value={isbn10} onChange={(event) => setIsbn10(event.target.value)} /></label>
+          <label>Langue<input name="bookLanguage" maxLength={40} /></label>
+          <label>Année<input name="publicationYear" type="number" min="1000" max="2200" /></label>
+        </fieldset>
+        <fieldset className="book-form-section">
+          <legend>Informations commerciales</legend>
+          <label>Catégorie<select name="categoryId" required defaultValue=""><option value="" disabled>Choisir</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+          <label>Rayon<input name="shelfLocation" maxLength={100} /></label>
+          <label>Prix d’achat<input name="purchasePrice" type="number" min="0" step=".01" required /></label>
+          <label>Prix de vente<input name="sellingPrice" type="number" min="0" step=".01" required /></label>
+          <label>Stock initial<input name="initialQuantity" type="number" min="0" step="1" defaultValue="0" required /></label>
+        </fieldset>
         <label className="full">Description<textarea maxLength={5000} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
         <label className="full"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} /> J’ai vérifié les informations avant l’enregistrement.</label>
         <div className="actions"><Link className="button secondary" to="/products" onClick={cancelAssistant}>Annuler</Link><button type="submit" disabled={!confirmed || busy || ocrBusy || duplicates.length > 0}>{busy ? "Enregistrement…" : "Confirmer et créer"}</button></div>
