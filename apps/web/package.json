@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "start": "node server.mjs",
+    "dev": "node init && vite",
+    "build": "node init && tsc && vite build",
+    "start": "node init && node server.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src --max-warnings=0",
     "test": "vitest run"

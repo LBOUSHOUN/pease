@@ -757,7 +757,6 @@ function Layout({
         </div>
         <nav aria-label="Modules">
           <NavLink to="/" end>Tableau de bord</NavLink>
-          {!offline && <NavLink to="/account">Mon compte</NavLink>}
           {!offline && user.permissions.includes("products.view") && (
             <NavLink to="/products">Produits</NavLink>
           )}
@@ -806,6 +805,7 @@ function Layout({
           {!offline && user.permissions.includes("audit.view") && (
             <NavLink to="/audit">Audit</NavLink>
           )}
+          {!offline && <NavLink to="/account">Mon compte</NavLink>}
           {!offline && user.permissions.includes("settings.view") && (
             <NavLink to="/settings">Paramètres</NavLink>
           )}
